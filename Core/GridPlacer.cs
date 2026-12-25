@@ -12,6 +12,7 @@ public class GridPlacer
     private static double calcwallheight(IRoom room, WallLocation loc)
     {
         var plan = room.FloorPlan;
+        if (plan == null) return BASE_OFFSET;
         var entry = room.Entry;
         double result = BASE_OFFSET;
 
@@ -57,7 +58,9 @@ public class GridPlacer
     private static (int screenx, int screeny) calcitemloc(IRoom room, WallLocation loc)
     {
         var plan = room.FloorPlan;
-        int unitsize = 64 / plan.Scale;
+        if (plan == null) return (0, 0);
+        int roomscale = plan.Scale > 0 ? plan.Scale : 64;
+        int unitsize = Math.Max(1, 64 / roomscale);
         double heightoffset = calcwallheight(room, loc);
 
         int screenx = (loc.Wall.X - loc.Wall.Y) * HALF_W;
@@ -88,9 +91,10 @@ public class GridPlacer
     {
         var locations = new List<WallLocation>();
         var plan = room.FloorPlan;
-        int roomscale = plan.Scale;
-        int unitsize = 64 / roomscale;
-        int lxstep = HALF_W / unitsize;
+        if (plan == null) return locations;
+        int roomscale = plan.Scale > 0 ? plan.Scale : 64;
+        int unitsize = Math.Max(1, 64 / roomscale);
+        int lxstep = Math.Max(1, HALF_W / unitsize);
         int maxy = plan.Size.Y;
 
         var startscreen = calcitemloc(room, startloc);

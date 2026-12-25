@@ -15,6 +15,7 @@ public class Extension : GEarthExtension
     public GameDataManager Gamedata { get; private set; }
     public bool Gamedataloaded { get; private set; } = false;
     public Header? MoveWallItemHeader { get; private set; }
+    public event Action? GamedataReady;
     private bool isloading = false;
     private Hotel loadedhotel = Hotel.None;
 
@@ -30,7 +31,7 @@ public class Extension : GEarthExtension
         Gamedata = new GameDataManager();
     }
 
-    private async void loadfurnidata()
+    private async Task loadfurnidata()
     {
         if (isloading) return;
 
@@ -48,16 +49,20 @@ public class Extension : GEarthExtension
                 Gamedata = new GameDataManager();
             }
 
-            await Gamedata.LoadAsync(CurrentHotel);
+            await Gamedata.LoadAsync(CurrentHotel, [GameDataType.FurniData, GameDataType.ExternalTexts]);
 
             if (Gamedata.Furni != null && Gamedata.Texts != null)
             {
                 Extensions.Initialize(Gamedata);
                 Gamedataloaded = true;
                 loadedhotel = CurrentHotel;
+                GamedataReady?.Invoke();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.logerror("gamedata", ex);
+        }
         finally
         {
             isloading = false;
@@ -68,9 +73,15 @@ public class Extension : GEarthExtension
     {
         base.OnConnected(e);
         CurrentHotel = Hotel.FromGameHost(e.Host);
-        Task.Run(() => loadfurnidata());
+        Task.Run(loadfurnidata);
 
         try { MoveWallItemHeader = Messages.Resolve(Out.MoveWallItem); }
-        catch { }
+        catch { MoveWallItemHeader = null; }
+    }
+
+    protected override void OnDisconnected()
+    {
+        base.OnDisconnected();
+        MoveWallItemHeader = null;
     }
 }

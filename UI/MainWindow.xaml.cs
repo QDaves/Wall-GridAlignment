@@ -108,23 +108,63 @@ public partial class MainWindow : Window
             }
         };
 
+        refreshfurnilist();
+        updatehighesttile();
         detectgroups();
 
-        ext.Room.Entered += e => Dispatcher.Invoke(() =>
+        ext.GamedataReady += () => runonui(refreshfurnilist);
+
+        ext.Room.Entered += e => runonui(() =>
         {
             refreshfurnilist();
             updatehighesttile();
             detectgroups();
         });
-        ext.Room.WallItemAdded += e => Dispatcher.Invoke(() => { refreshfurnilist(); detectgroups(); onwallitemadded(e.Item); });
-        ext.Room.WallItemRemoved += e => Dispatcher.Invoke(() => { refreshfurnilist(); detectgroups(); });
-        ext.Room.WallItemUpdated += e => Dispatcher.Invoke(() => onwallitemupdate(e.Item));
+        ext.Room.WallItemAdded += e => runonui(() =>
+        {
+            refreshfurnilist();
+            detectgroups();
+            onwallitemadded(e.Item);
+        });
+        ext.Room.WallItemRemoved += e => runonui(() =>
+        {
+            refreshfurnilist();
+            detectgroups();
+        });
+        ext.Room.WallItemUpdated += e => runonui(() => onwallitemupdate(e.Item));
+    }
+
+    private void runonui(Action action)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                App.logerror("ui-event", ex);
+            }
+        });
+    }
+
+    private static string getitemname(IWallItem item)
+    {
+        try
+        {
+            if (item.TryGetName(out var name) && !string.IsNullOrWhiteSpace(name))
+                return name;
+        }
+        catch { }
+        return $"Wall:{item.Kind}";
     }
 
     private void updatehighesttile()
     {
-        if (ext.Room?.Room == null) return;
-        var plan = ext.Room.Room.FloorPlan;
+        var plan = ext.Room?.Room?.FloorPlan;
+        if (plan == null) return;
         highesttile = 0;
         for (int y = 0; y < plan.Size.Y; y++)
         {
@@ -139,6 +179,7 @@ public partial class MainWindow : Window
     private double calcwallheight(IRoom room, WallLocation loc)
     {
         var plan = room.FloorPlan;
+        if (plan == null) return BASE_OFFSET;
         var entry = room.Entry;
         double result = BASE_OFFSET;
 
@@ -174,7 +215,9 @@ public partial class MainWindow : Window
     private (double x, double y) calcitemloc(IRoom room, WallLocation loc)
     {
         var plan = room.FloorPlan;
-        int unitsize = 64 / plan.Scale;
+        if (plan == null) return (0, 0);
+        int roomscale = plan.Scale > 0 ? plan.Scale : 64;
+        int unitsize = Math.Max(1, 64 / roomscale);
         double heightoffset = calcwallheight(room, loc);
 
         int screenx = (loc.Wall.X - loc.Wall.Y) * HALF_W;
@@ -263,12 +306,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ext.Room?.Room == null) return;
+        if (ext.Room?.Room?.FloorPlan == null) return;
 
         var room = ext.Room.Room;
         var plan = room.FloorPlan;
-        int unitsize = 64 / plan.Scale;
-        int lxstep = HALF_W / unitsize;
+        int roomscale = plan.Scale > 0 ? plan.Scale : 64;
+        int unitsize = Math.Max(1, 64 / roomscale);
+        int lxstep = Math.Max(1, HALF_W / unitsize);
 
         var origloc = startlocation.Value;
         var (_, origvisualy) = calcitemloc(room, origloc);
@@ -337,69 +381,76 @@ public partial class MainWindow : Window
 
     private void on_intercepted_packet(Xabbo.Intercept e)
     {
-        if (!pickstartmode) return;
-        if (e.Packet.Header.Direction != Xabbo.Direction.Out) return;
-        var h = ext.MoveWallItemHeader;
-        if (h == null) return;
-        if (e.Packet.Header != h) return;
-
-        e.Block();
-        pickstartmode = false;
-
-        int capturedId = 0;
-        string? capturedLoc = null;
         try
         {
-            var pkt = e.Packet.Copy();
-            pkt.Position = 0;
-            capturedId = pkt.Read<int>();
-            capturedLoc = pkt.Read<string>();
-        }
-        catch { }
+            if (!pickstartmode) return;
+            if (e.Packet.Header.Direction != Xabbo.Direction.Out) return;
+            var h = ext.MoveWallItemHeader;
+            if (h == null) return;
+            if (e.Packet.Header != h) return;
 
-        if (string.IsNullOrEmpty(capturedLoc)) return;
+            e.Block();
+            pickstartmode = false;
 
-        Dispatcher.Invoke(() =>
-        {
-            btnpickstart.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xdd, 0xe4, 0xee));
-
+            int capturedId = 0;
+            string? capturedLoc = null;
             try
             {
-                var room = ext.Room?.Room;
-                var oldItem = room?.WallItems.FirstOrDefault(x => x.Id == capturedId);
-                if (oldItem != null && ext.Messages != null && ext.Session != null)
-                {
-                    var revert = new WallItem(oldItem);
-                    var inHdr = ext.Messages.Resolve(In.ItemUpdate);
-                    var rpkt = new Xabbo.Messages.Packet(inHdr, ext.Session.Client.Type);
-                    rpkt.Write(revert);
-                    ext.Send(rpkt);
-                }
+                var pkt = e.Packet.Copy();
+                pkt.Position = 0;
+                capturedId = pkt.Read<int>();
+                capturedLoc = pkt.Read<string>();
             }
             catch { }
 
-            if (WallLocation.TryParse(capturedLoc, out var loc))
+            if (string.IsNullOrEmpty(capturedLoc)) return;
+
+            runonui(() =>
             {
-                startlocation = new WallLocation(loc.Wall, loc.Offset, orientation);
-                setstatus($"start picked: {startlocation.Value}");
-                onsettingchanged(null, EventArgs.Empty);
-            }
-            else
-            {
-                setstatus("pick-start failed: could not parse location");
-            }
-        });
+                btnpickstart.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xdd, 0xe4, 0xee));
+
+                try
+                {
+                    var room = ext.Room?.Room;
+                    var oldItem = room?.WallItems.FirstOrDefault(x => x.Id == capturedId);
+                    if (oldItem != null && ext.Messages != null && ext.Session != null)
+                    {
+                        var revert = new WallItem(oldItem);
+                        var inHdr = ext.Messages.Resolve(In.ItemUpdate);
+                        var rpkt = new Xabbo.Messages.Packet(inHdr, ext.Session.Client.Type);
+                        rpkt.Write(revert);
+                        ext.Send(rpkt);
+                    }
+                }
+                catch { }
+
+                if (WallLocation.TryParse(capturedLoc, out var loc))
+                {
+                    startlocation = new WallLocation(loc.Wall, loc.Offset, orientation);
+                    setstatus($"start picked: {startlocation.Value}");
+                    onsettingchanged(null, EventArgs.Empty);
+                }
+                else
+                {
+                    setstatus("pick-start failed: could not parse location");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            App.logerror("intercept", ex);
+        }
     }
 
     private void derivegridsettings()
     {
         try
         {
-            if (ext.Room?.Room == null) return;
+            if (ext.Room?.Room?.FloorPlan == null) return;
             var room = ext.Room.Room;
             var plan = room.FloorPlan;
-            int unitsize = 64 / Math.Max(1, plan.Scale);
-            int lxstep = Math.Max(1, HALF_W / Math.Max(1, unitsize));
+            int unitsize = Math.Max(1, 64 / Math.Max(1, plan.Scale));
+            int lxstep = Math.Max(1, HALF_W / unitsize);
 
             var inRoom = griditems.Where(g => g.Item != null).ToList();
             if (inRoom.Count < 2) return;
@@ -503,10 +554,11 @@ public partial class MainWindow : Window
     {
         if (ext.Room?.Room == null) return;
 
+        var selected = cmbfurni.SelectedItem?.ToString();
         var names = new HashSet<string>();
         foreach (var item in ext.Room.Room.WallItems)
         {
-            var name = item.GetName();
+            var name = getitemname(item);
             if (!string.IsNullOrWhiteSpace(name))
                 names.Add(name);
         }
@@ -514,7 +566,9 @@ public partial class MainWindow : Window
         var sorted = names.OrderBy(x => x).ToList();
         cmbfurni.ItemsSource = sorted;
 
-        if (sorted.Count > 0 && cmbfurni.SelectedItem == null)
+        if (!string.IsNullOrEmpty(selected) && sorted.Contains(selected))
+            cmbfurni.SelectedItem = selected;
+        else if (sorted.Count > 0)
             cmbfurni.SelectedIndex = 0;
 
         setstatus($"found {sorted.Count} types");
@@ -553,7 +607,7 @@ public partial class MainWindow : Window
 
         string furniname = cmbfurni.SelectedItem.ToString() ?? "";
         var ids = ext.Room.Room.WallItems
-            .Where(x => x.GetName()?.Equals(furniname, StringComparison.OrdinalIgnoreCase) == true)
+            .Where(x => getitemname(x).Equals(furniname, StringComparison.OrdinalIgnoreCase))
             .OrderBy(x => x.Id)
             .Select(x => (long)x.Id)
             .ToList();
@@ -934,6 +988,11 @@ public partial class MainWindow : Window
         }
 
         var room = ext.Room.Room;
+        if (room.FloorPlan == null)
+        {
+            setstatus("room floorplan not loaded");
+            return;
+        }
         var roomitems = room.WallItems.ToDictionary(x => x.Id);
         var locations = GridPlacer.creategrid(room, startlocation.Value, columns, rows, spacingx, spacingy, rowoffset, zindex);
 
@@ -1009,7 +1068,7 @@ public partial class MainWindow : Window
                 catch { }
             }
 
-            Dispatcher.Invoke(() => setstatus($"preview: {itemscopy.Count}"));
+            runonui(() => setstatus($"preview: {itemscopy.Count}"));
         });
         }
         catch (Exception ex)
@@ -1051,7 +1110,7 @@ public partial class MainWindow : Window
                 await Task.Delay(66);
             }
 
-            Dispatcher.Invoke(() =>
+            runonui(() =>
             {
                 if (moved == 0 && !string.IsNullOrEmpty(lasterror))
                     setstatus($"error: {lasterror}");

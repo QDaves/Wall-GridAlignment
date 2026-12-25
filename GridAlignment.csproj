@@ -39,14 +39,19 @@
     <XabboCoreBinDir>$(XabboCoreDir)bin\Release\net8.0\</XabboCoreBinDir>
   </PropertyGroup>
 
+  <ItemGroup>
+    <_XabboCoreSources Include="$(XabboCoreDir)**\*.cs" />
+    <_XabboCoreSources Include="$(XabboCoreDir)Xabbo.Core.csproj" />
+  </ItemGroup>
+
   <Target Name="FetchXabboCore" BeforeTargets="ResolveAssemblyReferences"
           Condition="!Exists('$(XabboCoreDir)Xabbo.Core.csproj')">
     <Message Text="Cloning $(XabboCoreRepo) into lib\core..." Importance="high" />
-    <Exec Command="git clone --recursive $(XabboCoreRepo) &quot;$(XabboCoreRoot.TrimEnd('\'))&quot;" />
+    <Exec Command="git -c core.longpaths=true clone --recursive $(XabboCoreRepo) &quot;$(XabboCoreRoot.TrimEnd('\'))&quot;" />
   </Target>
 
   <Target Name="BuildXabboCore" AfterTargets="FetchXabboCore" BeforeTargets="ResolveAssemblyReferences"
-          Inputs="$(XabboCoreDir)Xabbo.Core.csproj"
+          Inputs="@(_XabboCoreSources)"
           Outputs="$(XabboCoreBinDir)Xabbo.Core.dll">
     <Exec Command="dotnet build &quot;$(XabboCoreDir)Xabbo.Core.csproj&quot; -c Release --nologo -v q /p:Version=1.0.5 /p:AssemblyVersion=1.0.5.0 /p:FileVersion=1.0.5.0" />
   </Target>
